@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UptimePilot — Website health</title>
+<style>
+:root{font-family:Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;color:#182230;background:#f4f7fb}
+*{box-sizing:border-box}body{margin:0}.wrap{max-width:1050px;margin:0 auto;padding:34px 22px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px}
+.brand{font-size:25px;font-weight:800;letter-spacing:-1px}.brand span{color:#16845b}
+.sub{color:#667085;font-size:14px;margin-top:5px}.pill{background:#e5f7ef;color:#087443;padding:7px 11px;border-radius:30px;font-size:12px;font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:20px}
+.card{background:white;border:1px solid #e6ebf1;border-radius:15px;padding:19px;box-shadow:0 3px 12px #172b4d08}
+.statnum{font-size:29px;font-weight:800;letter-spacing:-1px}.muted{color:#667085;font-size:13px}
+h2{font-size:17px;margin:0 0 16px}.toprow{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+form{display:grid;grid-template-columns:1.5fr 1fr 140px auto;gap:9px;margin-bottom:18px}
+input,select,button{font:inherit;border-radius:9px;padding:11px 12px;border:1px solid #d6dee8;background:#fff;min-width:0}
+button{background:#147b58;color:white;border:0;font-weight:700;cursor:pointer}button.secondary{background:#eef3f7;color:#344054}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:13px 9px;border-bottom:1px solid #edf0f4;font-size:14px}
+th{font-size:11px;color:#667085;text-transform:uppercase;letter-spacing:.06em}
+.status{font-size:12px;font-weight:700;border-radius:30px;padding:5px 9px;background:#e5f7ef;color:#087443}
+.status.down{background:#ffeded;color:#b42318}.status.pending{background:#f2f4f7;color:#667085}
+.actions{display:flex;gap:7px}.actions button{padding:7px 9px;font-size:12px}
+.empty{text-align:center;padding:32px;color:#667085}.note{margin-top:16px;color:#667085;font-size:12px;line-height:1.5}
+@media(max-width:720px){.stats{grid-template-columns:1fr}form{grid-template-columns:1fr 1fr}form button{grid-column:span 2}table{min-width:650px}.tablewrap{overflow:auto}}
+</style></head>
+<body><div class="wrap">
+<header><div><div class="brand">Uptime<span>Pilot</span></div><div class="sub">Know when your websites need you.</div></div><div class="pill">● MONITORING ACTIVE</div></header>
+<section class="stats">
+<div class="card"><div class="statnum" id="total">0</div><div class="muted">Websites monitored</div></div>
+<div class="card"><div class="statnum" id="up">—</div><div class="muted">Currently operational</div></div>
+<div class="card"><div class="statnum" id="incidents">0</div><div class="muted">Currently down</div></div>
+</section>
+<section class="card">
+<div class="toprow"><div><h2>Monitored websites</h2><div class="muted">Add a site here or ask Claude through MCP.</div></div></div>
+<form id="addForm"><input id="url" placeholder="https://example.com" required type="url"><input id="name" placeholder="Display name (optional)"><select id="interval"><option value="300">Every 5 minutes</option><option value="60">Every minute</option><option value="600">Every 10 minutes</option><option value="1800">Every 30 minutes</option></select><button>Add website</button></form>
+<div class="tablewrap"><table><thead><tr><th>Website</th><th>Status</th><th>Response</th><th>Last checked</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="note">Demo MVP: monitoring runs while this server is running. Public websites only. Checks run at the selected interval; first check may take up to 15 seconds. This demo workspace is not yet multi-tenant or production-authenticated.</div>
+</section>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function fmtDate(s){if(!s)return "Waiting for first check";return new Date(s).toLocaleString()}
+async function load(){
+ const res=await fetch('/api/monitors');const data=await res.json();
+ $('total').textContent=data.length;
+ const up=data.filter(x=>x.last_status==='up').length;
+ const down=data.filter(x=>x.last_status==='down').length;
+ $('up').textContent=data.length?up:'—';$('incidents').textContent=down;
+ $('rows').innerHTML=data.length?data.map(x=>`<tr>
+ <td><strong>${esc(x.name)}</strong><div class="muted">${esc(x.url)}</div></td>
+ <td><span class="status ${x.last_status==='down'?'down':(!x.last_status?'pending':'')}">${x.last_status==='up'?'Operational':x.last_status==='down'?'Down':'Checking'}</span></td>
+ <td>${x.last_response_ms==null?'—':Math.round(x.last_response_ms)+' ms'}</td>
+ <td>${fmtDate(x.last_checked_at)}</td>
+ <td><div class="actions"><button class="secondary" onclick="renameSite(${x.id},'${esc(x.name).replace(/'/g,"&#39;")}')">Edit</button><button class="secondary" onclick="removeSite(${x.id})">Delete</button></div></td>
+ </tr>`).join(''):'<tr><td colspan="5" class="empty">No websites yet. Add your first website above, or connect Claude using the MCP endpoint.</td></tr>';
+}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('addForm').addEventListener('submit',async e=>{e.preventDefault();const r=await fetch('/api/monitors',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('url').value,name:$('name').value||null,interval_seconds:Number($('interval').value)})});const d=await r.json();if(!r.ok){alert(d.detail||'Could not add website');return}$('url').value='';$('name').value='';load()});
+async function renameSite(id,old){const name=prompt('New display name:',old);if(name===null||!name.trim())return;const r=await fetch('/api/monitors/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});if(!r.ok){alert('Update failed');return}load()}
+async function removeSite(id){if(!confirm('Stop monitoring and delete this website?'))return;await fetch('/api/monitors/'+id,{method:'DELETE'});load()}
+load();setInterval(load,10000);
+</script></body></html>
