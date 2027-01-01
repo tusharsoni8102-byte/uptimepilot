@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import ipaddress
 import os
 import socket
@@ -8,7 +10,9 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
+import secrets
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -16,6 +20,15 @@ from pydantic import BaseModel, Field
 DB_PATH = os.getenv("DATABASE_PATH", "uptimepilot.db")
 CHECKER_SLEEP_SECONDS = 15
 MAX_MONITORS = 10  # Demo safety limit. Raise after adding authentication/billing.
+
+# HTTP Basic authentication protects the dashboard, API, static assets, and MCP endpoint.
+AUTH_USERNAME = os.getenv("UPTIMEPILOT_USERNAME")
+AUTH_PASSWORD = os.getenv("UPTIMEPILOT_PASSWORD")
+if not AUTH_USERNAME or not AUTH_PASSWORD:
+    raise RuntimeError(
+        "Set UPTIMEPILOT_USERNAME and UPTIMEPILOT_PASSWORD environment variables before starting UptimePilot."
+    )
+
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
@@ -220,6 +233,34 @@ async def lifespan(app: FastAPI):
         pass
 
 app = FastAPI(title="UptimePilot", version="0.1.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def require_basic_auth(request: Request, call_next):
+    """Require HTTP Basic auth on all routes except the public health check."""
+    if request.url.path == "/health":
+        return await call_next(request)
+
+    auth_header = request.headers.get("Authorization", "")
+    username = password = ""
+    try:
+        scheme, encoded = auth_header.split(" ", 1)
+        if scheme.lower() == "basic":
+            decoded = base64.b64decode(encoded, validate=True).decode("utf-8")
+            username, password = decoded.split(":", 1)
+    except (ValueError, UnicodeDecodeError, binascii.Error):
+        pass
+
+    username_ok = secrets.compare_digest(username, AUTH_USERNAME)
+    password_ok = secrets.compare_digest(password, AUTH_PASSWORD)
+    if not (username_ok and password_ok):
+        return Response(
+            content="Authentication required",
+            status_code=401,
+            headers={"WWW-Authenticate": 'Basic realm="UptimePilot", charset="UTF-8"'},
+        )
+
+    return await call_next(request)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 @app.get("/")
